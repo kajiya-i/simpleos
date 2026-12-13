@@ -47,8 +47,118 @@ func (m *Machine) fetch() opcode {
 }
 
 func (m *Machine) execute(op opcode) error {
+	x, y := op.x(), op.y()
 	switch op.kind() {
+	case 0x0:
+		switch op {
+		case 0x00EE: // RET
+			return m.ret()
+		}
+		return ErrUnknownOpcode // 0NNN（機械語ルーチン呼び出し）は非対応
+	case 0x1: // JP NNN
+		m.PC = op.nnn()
+	case 0x2: // CALL NNN
+		return m.call(op.nnn())
+	case 0x3: // SE Vx, NN
+		m.skipIf(m.V[x] == op.nn())
+	case 0x4: // SNE Vx, NN
+		m.skipIf(m.V[x] == op.nn())
+	case 0x5: // SE Vx, Vy
+		if op.n() != 0 {
+			return ErrUnknownOpcode
+		}
+		m.skipIf(m.V[x] == m.V[y])
+	case 0x6: // LD Vx, NN
+		m.V[x] = op.nn()
+	case 0x7: // ADD Vx, NN（キャリーは立てない）
+		m.V[x] += op.nn()
+	case 0x8:
+		return m.executeALU(op)
+	case 0x9: // SNE Vx, Vy
+		if op.n() != 0 {
+			return ErrUnknownOpcode
+		}
+		m.skipIf(m.V[x] != m.V[y])
+	case 0xA: // LD I, NNN
+		m.I = op.nnn()
+	case 0xB: // JP V0, NNN
+		m.PC = op.nnn() + uint16(m.V[0])
+	case 0xC: // RND Vx, NN
+		m.V[x] = m.rand() & op.nn()
 	default:
 		return ErrUnknownOpcode
 	}
+	return nil
+}
+
+// executeALU は 8XYN 系。
+// VF への書き込みは必ず最後に行う。x == 0xF のときに結果よりフラグを優先するため。
+// 挙動はオリジナルの COSMAC VIP に合わせる（論理演算で VF を 0 に、シフトは Vy を使う）。
+func (m *Machine) executeALU(op opcode) error {
+	x, y := op.x(), op.y()
+	vx, vy := m.V[x], m.V[y]
+	switch op.n() {
+	case 0x0: // LD Vx, Vy
+		m.V[x] = vy
+	case 0x1: // OR
+		m.V[x] = vx | vy
+		m.V[0xF] = 0
+	case 0x2: // AND
+		m.V[x] = vx & vy
+		m.V[0xF] = 0
+	case 0x3: // XOR
+		m.V[x] = vx ^ vy
+		m.V[0xF] = 0
+	case 0x4: // ADD Vx, Vy（VF = キャリー）
+		sum := uint16(vx) + uint16(vy)
+		m.V[x] = byte(sum)
+		m.V[0xF] = byte(sum >> 8)
+	case 0x5: // SUB Vx, Vy（VF = ボローなし）
+		m.V[x] = vx - vy
+		m.V[0xF] = boolToByte(vx >= vy)
+	case 0x6: // SHR（VF = 押し出されたビット）
+		m.V[x] = vy >> 1
+		m.V[0xF] = vy & 1
+	case 0x7: // SUBN Vx, Vy（Vx = Vy - Vx）
+		m.V[x] = vy - vx
+		m.V[0xF] = boolToByte(vy>= vx)
+	case 0xE: // SHL
+		m.V[x] = vy << 1
+		m.V[0xF] = vy >> 7
+	default:
+		return ErrUnknownOpcode
+	}
+	return nil
+}
+
+func (m *Machine) call(target uint16) error {
+	if int(m.SP) >= len(m.Stack) {
+		return ErrStackOverflow
+	}
+	m.Stack[m.SP] = m.PC // fetch 済みなので PC は次の命令を指す
+	m.SP++
+	m.PC = target
+	return nil
+}
+
+func (m *Machine) ret() error {
+	if m.SP == 0 {
+		return ErrStackUnderflow
+	}
+	m.SP--
+	m.PC = m.Stack[m.SP]
+	return nil
+}
+
+func (m *Machine) skipIf(cond bool) {
+	if cond {
+		m.PC += 2
+	}
+}
+
+func boolToByte(b bool) byte {
+	if b {
+		return 1
+	}
+	return 0
 }
