@@ -1,0 +1,7 @@
+# 実行ファイル
+/chip8dump
+*.test
+*.out
+
+# ROM は各自で用意する
+*.ch8
