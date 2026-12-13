@@ -51,6 +51,9 @@ func (m *Machine) execute(op opcode) error {
 	switch op.kind() {
 	case 0x0:
 		switch op {
+		case 0x00E0: // CLS
+			m.Display = [len(m.Display)]bool{}
+			return nil
 		case 0x00EE: // RET
 			return m.ret()
 		}
@@ -85,6 +88,8 @@ func (m *Machine) execute(op opcode) error {
 		m.PC = op.nnn() + uint16(m.V[0])
 	case 0xC: // RND Vx, NN
 		m.V[x] = m.rand() & op.nn()
+	case 0xD: // DRW Vx, Vy, N
+		m.draw(m.V[x], m.V[y], op.n())
 	default:
 		return ErrUnknownOpcode
 	}
