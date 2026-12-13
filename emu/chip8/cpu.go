@@ -90,6 +90,17 @@ func (m *Machine) execute(op opcode) error {
 		m.V[x] = m.rand() & op.nn()
 	case 0xD: // DRW Vx, Vy, N
 		m.draw(m.V[x], m.V[y], op.n())
+	case 0xE:
+		switch op.nn() {
+		case 0x9E: // SKP Vx
+			m.skipIf(m.Keys[m.V[x]&0xF])
+		case 0xA1: // SKNP Vx
+			m.skipIf(!m.Keys[m.V[x]&0xF])
+		default:
+			return ErrUnknownOpcode
+		}
+	case 0xF:
+		return m.executeMisc(op)
 	default:
 		return ErrUnknownOpcode
 	}
@@ -134,6 +145,59 @@ func (m *Machine) executeALU(op opcode) error {
 		return ErrUnknownOpcode
 	}
 	return nil
+}
+
+// executeMisc は FXNN 系。
+func (m *Machine) executeMisc(op opcode) error {
+	x := op.x()
+	switch op.nn() {
+	case 0x07: // LD Vx, DT
+		m.V[x] = m.DelayTimer
+	case 0x0A: // LD Vx, K (キーが押されるまで待つ)
+		key, ok := m.pressedKey()
+		if !ok {
+			m.PC -= 2 // 同じ命令をもう一度実行させることで「待つ」
+			return nil
+		}
+		m.V[x] = key
+	case 0x15: // LD DT, Vx
+		m.DelayTimer = m.V[x]
+	case 0x18: // LD ST, Vx
+		m.SoundTimer = m.V[x]
+	case 0x1E: // ADD I, Vx
+		m.I += uint16(m.V[x])
+	case 0x29: // LD F, Vx (フォントの位置を I に)
+		m.I = FontStart + uint16(m.V[x]&0xF)*fontGlyphSize
+	case 0x33: // LD B, Vx (10 進 3 桁を I, I+1, I+2 に)
+		v := m.V[x]
+		m.Memory[addr(m.I)] = v / 100
+		m.Memory[addr(m.I+1)] = v / 10 % 10
+		m.Memory[addr(m.I+2)] = v % 10
+	case 0x55: // LD [I], V0..Vx
+		for i := range x + 1 {
+			m.Memory[addr(m.I+uint16(i))] = m.V[i]
+		}
+		m.I += uint16(x) + 1 // オリジナルは I を進める
+	case 0x65: // LD V0..Vx, [I]
+		for i := range x + 1 {
+			m.V[i] = m.Memory[addr(m.I+uint16(i))]
+		}
+		m.I += uint16(x) + 1
+	default:
+		return ErrUnknownOpcode
+	}
+	return nil
+}
+
+// pressedKey は押されているキーのうち最も小さい番号を返す。
+// TODO: オリジナルは「押して離した」ときに確定する。フロントエンドを作るときに直す。
+func (m *Machine) pressedKey() (byte, bool) {
+	for k, down := range m.Keys {
+		if down {
+			return byte(k), true
+		}
+	}
+	return 0, false
 }
 
 func (m *Machine) call(target uint16) error {

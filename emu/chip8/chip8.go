@@ -83,3 +83,18 @@ func (m *Machine) LoadROM(rom []byte) error {
 func (m *Machine) Pixel(x, y int) bool {
 	return m.Display[y*DisplayWidth+x]
 }
+
+// TickTimers は 60Hz で呼ぶ。Step とは別のクロックで動かすため分けている。
+func (m *Machine) TickTimers() {
+	if m.DelayTimer > 0 {
+		m.DelayTimer--
+	}
+	if m.SoundTimer > 0 {
+		m.SoundTimer--
+	}
+}
+
+// Beeping はブザーを鳴らすべきかを返す。
+func (m *Machine) Beeping() bool {
+	return m.SoundTimer > 0
+}
